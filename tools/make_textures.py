@@ -253,8 +253,39 @@ def city_environment():
     cv2.imwrite(str(OUT / "city.hdr"), img[..., ::-1].astype(np.float32))
 
 
+def fire_noise():
+    """Random values for the flame shader. Green is red shifted by (37, 17)."""
+    red = rng.integers(0, 256, (256, 256), dtype=np.uint8)
+    green = np.roll(red, (-17, -37), (0, 1))
+    cv2.imwrite(str(OUT / "fire_noise.png"), np.dstack([red * 0, green, red]))
+
+
+def iron():
+    s = 1024
+    pits = noise(s, s, 0.9)
+    broad = noise(s, s, 1.7)
+    rust = np.clip((broad - 0.55) * 3, 0, 1)[..., None]
+    grey = 0.17 + 0.09 * (pits - 0.5) + 0.07 * (broad - 0.5)
+    save("iron.jpg", grey[..., None] * [1.0, 0.97, 0.95] * (1 - rust) + rust * [0.25, 0.15, 0.10])
+    save("iron_normal.png", normals(cv2.GaussianBlur(pits.astype(np.float32), (0, 0), 1.2), 5))
+
+
+def soot():
+    """Smoke stains on the glass: thick in the corners, wiped clean in the middle."""
+    h, w = 576, 1024
+    y, x = np.mgrid[-1:1:h * 1j, -1:1:w * 1j]
+    corner = (np.abs(x) ** 5 + np.abs(y) ** 5) ** 0.5
+    top = np.clip(-y - 0.45, 0, 1) * 0.35
+    cloud = noise(h, w, 1.5)
+    a = np.clip((corner - 0.50) * 0.95 + top + (cloud - 0.5) * 0.7, 0, 0.93)
+    a += 0.05 * np.clip((noise(h, w, 1.1, 0.15) - 0.55) * 5, 0, 1)      # smears
+    cv2.imwrite(str(OUT / "soot.png"), (np.dstack([np.full((h, w, 3), [0.010, 0.014, 0.020]),
+                                                   np.clip(a, 0, 1)]) * 255).astype(np.uint8))
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     for make in (floor, stone, planets, sky, dust, environment,
-                 windows, signs, street, rain, hologram, city_environment):
+                 windows, signs, street, rain, hologram, city_environment,
+                 fire_noise, iron, soot):
         make()

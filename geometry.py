@@ -20,6 +20,37 @@ def grid_indices(rows, cols):
     return np.stack([i, i + cols, i + 1, i + 1, i + cols, i + cols + 1], -1).ravel()
 
 
+def surface(grid, uv=None, loop=False, uv_scale=1.0):
+    """Mesh for a rows x cols grid of points. Faces towards (along cols) x (along rows)."""
+    du, dv = np.gradient(grid, axis=1), np.gradient(grid, axis=0)
+    if loop:                                              # columns join up smoothly
+        du[:, [0, -1]] = grid[:, [1]] - grid[:, [-2]]
+    n = np.cross(du, dv)
+    n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
+    pos = grid.reshape(-1, 3)
+    uv = pos[:, :2] * uv_scale if uv is None else uv
+    return pos, n.reshape(-1, 3), uv, None, grid_indices(*grid.shape[:2])[::-1]
+
+
+def cells(x, y, size, rng, wrap=None):
+    """Cracked-mud pattern: distance to the nearest cell centre and the gap to
+    the next nearest, both in cells. `wrap` is the length y repeats over."""
+    rows = max(round(wrap / size), 3) if wrap else None
+    u = (x - x.min()) / size + 2
+    v = y / wrap * rows if wrap else (y - y.min()) / size + 2
+    shape = (rows or int(v.max()) + 4, int(u.max()) + 4)
+    jitter = rng.uniform(0.1, 0.9, (2, *shape))
+    col, row = np.floor(u).astype(int), np.floor(v).astype(int)
+    distances = []
+    for dr in (-1, 0, 1):                                 # only neighbours can be nearest
+        for dc in (-1, 0, 1):
+            r, c = row + dr, col + dc
+            at = (r % shape[0], c)
+            distances.append(np.hypot(c + jitter[0][at] - u, r + jitter[1][at] - v))
+    nearest = np.partition(distances, 1, axis=0)
+    return nearest[0], nearest[1] - nearest[0]
+
+
 class Mesh(QQuick3DGeometry):
     """A mesh made from numpy arrays."""
 
@@ -268,15 +299,12 @@ def car_body():
         z, low, high, half = shape.T[:, :, None]
         grid = np.stack([half * rounded[0], (low + high) / 2 + (high - low) / 2 * rounded[1],
                          np.broadcast_to(z, (len(shape), 25))], -1)
-        du, dv = np.gradient(grid, axis=1), np.gradient(grid, axis=0)
-        du[:, [0, -1]] = grid[:, [1]] - grid[:, [-2]]     # close the loop smoothly
-        n = np.cross(du, dv)
-        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
-        pos.append(grid.reshape(-1, 3))
-        nor.append(n.reshape(-1, 3))
-        col.append(np.tile([*colour, 1.0], (grid[..., 0].size, 1)))
-        idx.append(grid_indices(len(shape), 25)[::-1] + start)
-        start += grid[..., 0].size
+        p, n, _, _, i = surface(grid, loop=True)
+        pos.append(p)
+        nor.append(n)
+        col.append(np.tile([*colour, 1.0], (len(p), 1)))
+        idx.append(i + start)
+        start += len(p)
     pos = np.vstack(pos)
     return pos, np.vstack(nor), pos[:, :2], np.vstack(col), np.concatenate(idx)
 
@@ -288,6 +316,84 @@ def car_lights():
         c.append([side * 1.0, .28, -4.42]), s.append([.9, .16, .25]), k.append([2.6, .04, .03])
         c.append([side * 1.15, -.78, 0]), s.append([.22, .12, 5.5]), k.append([.15, 1.3, 2.0])
     return boxes(c, s, k)
+
+
+def crack_uv(crack, heat):
+    """How cracked and how hot each point is, passed to embers.frag as its UVs."""
+    return np.stack([crack, heat], -1).reshape(-1, 2)
+
+
+def burnt_log(radius, length, seed):
+    """A charred log lying along x, its bark split into blocks by the heat."""
+    rng = np.random.default_rng(seed)
+    x = np.linspace(-length / 2, length / 2, 150)
+    a = np.linspace(0, 2 * np.pi, 97)
+    a, x = np.meshgrid(a, x)
+    _, gap = cells(x * 0.75, a * radius, radius * 0.42, rng, wrap=2 * np.pi * radius)
+    crack = np.clip(1 - gap / 0.26, 0, 1)
+    lumps = sum(np.sin(x * rng.uniform(.1, .5) + k * a + rng.uniform(0, 6)) for k in (1, 2, 3, 5)) / 4
+    r = radius * (1 + 0.07 * lumps - 0.10 * crack**1.5)
+    bend = 0.35 * np.sin(x * 0.13 + rng.uniform(0, 6))
+    ends = np.clip((length / 2 - np.abs(x)) / 0.5, 0, 1)
+    grid = np.stack([x, r * np.cos(a) * (0.86 + 0.14 * ends) + bend, r * np.sin(a) * (0.86 + 0.14 * ends)], -1)
+    grid[:, -1] = grid[:, 0]
+    crack[:, -1] = crack[:, 0]
+    # Burning hardest underneath, and in patches along its length
+    heat = 0.62 - 0.38 * np.cos(a) + 0.25 * np.sin(x * 0.31 + rng.uniform(0, 6))
+
+    def cap(ring, flip):
+        """Close off an end, with growth rings and splits glowing from inside."""
+        middle = ring.mean(0)
+        s = np.linspace(0, 1, 14)[:, None, None]
+        disc = middle + (ring - middle) * (s if flip else 1 - s)
+        theta = np.linspace(0, 2 * np.pi, 97)
+        out = np.linspace(0, 1, 14)[:, None] if flip else np.linspace(1, 0, 14)[:, None]
+        c = np.zeros((14, 97))
+        for at, wide in zip(rng.uniform(0, 2 * np.pi, 5), rng.uniform(0.05, 0.16, 5)):
+            c += np.exp(-((np.sin((theta - at) / 2) * 2 / wide) ** 2)) * np.clip(out * 2.5 - 0.3, 0, 1)
+        c = np.clip(c * 0.7 + 0.25 * np.exp(-(((out * 4) % 1 - 0.5) / 0.15) ** 2), 0, 1)
+        return surface(disc, crack_uv(c, np.full_like(c, 0.75)), loop=True)
+
+    parts = [surface(grid, crack_uv(crack, heat), loop=True), cap(grid[0], True), cap(grid[-1], False)]
+    starts = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
+    return (*(np.concatenate([p[i] for p in parts]) for i in range(3)),
+            None, np.concatenate([p[4] + s for p, s in zip(parts, starts)]))
+
+
+def ember_bed(width, depth, seed):
+    """A heap of glowing coals and ash, highest in the middle."""
+    rng = np.random.default_rng(seed)
+    x, z = np.meshgrid(np.linspace(-width / 2, width / 2, 300), np.linspace(depth / 2, -depth / 2, 150))
+    near, gap = cells(x, z, 2.1, rng)
+    small, small_gap = cells(x, z, 0.8, rng)
+    rx, rz = x / width * 2, z / depth * 2
+    heap = np.clip(1 - rx**2 * 0.9 - rz**2 * 0.6, 0, 1)
+    y = heap * 2.6 + np.sqrt(np.clip(1 - near**2 * 1.3, 0, 1)) * 1.15 + (1 - small) * 0.25
+    crack = np.maximum(np.clip(1 - gap / 0.34, 0, 1), 0.5 * np.clip(1 - small_gap / 0.25, 0, 1))
+    return surface(np.stack([x, y, z], -1), crack_uv(crack, 0.12 + 1.05 * heap))
+
+
+def fireback(width, height):
+    """The cast plate at the back, facing +z, with a sunburst in relief."""
+    x, y = np.meshgrid(np.linspace(-1, 1, 321) * width / 2, np.linspace(-1, 1, 221) * height / 2)
+
+    def rise(d, soft=0.22):
+        return np.clip(d / soft + 0.5, 0, 1)
+
+    edge = np.minimum(width / 2 - np.abs(x), height / 2 - np.abs(y))
+    relief = 0.9 * rise(1.5 - np.abs(edge - 1.5)) + 0.4 * rise(0.25 - np.abs(edge - 4.0))
+    r, a = np.hypot(x, y), np.arctan2(y, x)
+    for count, tip, wide, turn in ((12, 10.2, 1.5, 0), (12, 7.6, 1.2, np.pi / 12)):
+        da = (a + turn + np.pi / count) % (2 * np.pi / count) - np.pi / count
+        ray = (1 - (r - 4) / (tip - 4)) * wide / 2 - np.abs(np.sin(da)) * r
+        ridge = np.clip(ray / 1.1, 0, 1) * (r > 3.5) * (np.cos(da) > 0)
+        relief = np.maximum(relief, 0.95 * ridge)
+    dome = np.sqrt(np.clip(1 - (r / 4.1) ** 2, 0, 1)) * 1.5
+    face = (0.45 * np.exp(-(((np.abs(x) - 1.35) / 0.55) ** 2 + ((y - 0.75) / 0.28) ** 2))
+            + 0.40 * np.exp(-((np.hypot(x, y - 0.3) - 2.0) / 0.2) ** 2) * (y < -0.75))
+    nose = 0.45 * np.exp(-((x / 0.32) ** 2 + ((y + 0.1) / 0.75) ** 2))
+    relief = np.maximum(relief, dome - face * (r < 3.6) + nose)
+    return surface(np.stack([x, y, relief], -1), uv_scale=0.04)
 
 
 class MeshFactory(QObject):
@@ -323,6 +429,18 @@ class MeshFactory(QObject):
     def arcadeBay(self, width, archRadius, height, depth):
         """A wall with an arched opening, springing from y = 0 at x = 0."""
         return self._get(arcade_bay, width, archRadius, height, depth)
+
+    @pyqtSlot(float, float, int, result=QQuick3DGeometry)
+    def burntLog(self, radius, length, seed):
+        return self._get(burnt_log, radius, length, seed)
+
+    @pyqtSlot(float, float, int, result=QQuick3DGeometry)
+    def emberBed(self, width, depth, seed):
+        return self._get(ember_bed, width, depth, seed)
+
+    @pyqtSlot(float, float, result=QQuick3DGeometry)
+    def fireback(self, width, height):
+        return self._get(fireback, width, height)
 
     @pyqtSlot(str, int, result=QQuick3DGeometry)
     def city(self, part, seed):

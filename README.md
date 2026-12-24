@@ -17,6 +17,8 @@ Sit in front of the screen and press **C** to make that the straight-on view.
 - `scenes/Portal.qml`: the off-axis camera that every scene builds on
 - `scenes/Orrery.qml`: a moonlit library with a clockwork solar system
 - `scenes/NeonCity.qml`: a rainy balcony above flying traffic
+- `scenes/Stove.qml`: through the glass door of a cast iron stove
+- `scenes/fire.frag`, `scenes/embers.frag`: the shaders for its flames and coals
 - `tools/make_textures.py`: regenerates the textures in `assets/`
 
 To add a scene, write a QML file in `scenes/` based on `Portal`, then add it to
