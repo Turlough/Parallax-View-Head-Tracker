@@ -1,7 +1,7 @@
 """Webcam head tracking: where the viewer's eyes are, in centimetres."""
 
 import time
-from math import pi, radians, tan
+from math import atan2, degrees, pi, radians, tan
 from pathlib import Path
 
 import cv2
@@ -12,7 +12,7 @@ MODEL = Path(__file__).parent / "models" / "face_detection_yunet_2026may.onnx"
 
 FACE_WIDTH_CM = 15.0            # typical width of a YuNet face box
 WEBCAM_FOV = radians(60)        # horizontal field of view of a typical webcam
-MIN_CONFIDENCE = 0.7
+MIN_CONFIDENCE = 0.5            # 3D glasses can bring a face down to about 0.7
 
 
 class OneEuroFilter:
@@ -48,7 +48,7 @@ class OneEuroFilter:
 class Camera(QThread):
     """Reads the webcam in the background, so that it never holds up drawing."""
 
-    measured = pyqtSignal(float, float, float)
+    measured = pyqtSignal(float, float, float, float)    # x, y, z, tilt
     status = pyqtSignal(str)
 
     def run(self):
@@ -63,7 +63,7 @@ class Camera(QThread):
         detector = cv2.FaceDetectorYN.create(str(MODEL), "", (width, height), MIN_CONFIDENCE)
 
         # Distance (z) is the noisiest measurement, so it is smoothed the most
-        smooth = OneEuroFilter(cutoff=[0.9, 0.9, 0.4], beta=[0.15, 0.15, 0.03])
+        smooth = OneEuroFilter(cutoff=[0.9, 0.9, 0.4, 0.6], beta=[0.15, 0.15, 0.03, 0.02])
         last = time.monotonic()
         message = None
         while not self.isInterruptionRequested():
@@ -79,7 +79,8 @@ class Camera(QThread):
                 z = focal * FACE_WIDTH_CM / w
                 # The webcam faces the viewer, so their right is its left
                 sample = np.array([-((ax + bx) / 2 - width / 2) * z / focal,
-                                   -((ay + by) / 2 - height / 2) * z / focal, z])
+                                   -((ay + by) / 2 - height / 2) * z / focal, z,
+                                   degrees(atan2(by - ay, bx - ax))])
                 self.measured.emit(*map(float, smooth(sample, now - last)))
                 last = now
             seen = now - last < 1.0
@@ -99,17 +100,19 @@ class Head(QObject):
         super().__init__()
         self._centre = None
         self._position = (0.0, 0.0, 60.0)
+        self._tilt = 0.0
 
-    @pyqtSlot(float, float, float)
-    def measure(self, x, y, z):
+    @pyqtSlot(float, float, float, float)
+    def measure(self, x, y, z, tilt=0.0):
         # Webcams are never quite level or central, so take the first sighting
         # as looking straight on. Recentre does the same again.
         if self._centre is None:
             self._centre = (x, y)
-        self.place(x - self._centre[0], y - self._centre[1], z)
+        self.place(x - self._centre[0], y - self._centre[1], z, tilt)
 
-    def place(self, x, y, z):
+    def place(self, x, y, z, tilt=0.0):
         self._position = (x, y, z)
+        self._tilt = tilt
         self.moved.emit()
 
     def recentre(self):
@@ -126,3 +129,8 @@ class Head(QObject):
     @pyqtProperty(float, notify=moved)
     def z(self):
         return self._position[2]
+
+    @pyqtProperty(float, notify=moved)
+    def tilt(self):
+        """Lean of the head in degrees, positive if the right eye is higher."""
+        return self._tilt

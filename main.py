@@ -5,18 +5,20 @@ import sys
 from pathlib import Path
 
 from PyQt6.QtCore import QTimer, QUrl
-from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QSurfaceFormat
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QSurfaceFormat, QVector3D
 from PyQt6.QtQuick3D import QQuick3D
 from PyQt6.QtQuickWidgets import QQuickWidget
 from PyQt6.QtWidgets import QApplication, QMainWindow
 
 from geometry import MeshFactory
+from glasses import CalibrateDialog, Glasses
 from tracker import Camera, Head
 
 SCENES = {
     "The Orrery": "Orrery.qml",
     "Neon City": "NeonCity.qml",
     "The Stove": "Stove.qml",
+    "Wireframe (3D glasses)": "Wireframe.qml",
 }
 SCENE_DIR = Path(__file__).parent / "scenes"
 
@@ -29,6 +31,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
 
         self.head = Head()
+        self.glasses = Glasses()
         self.meshes = MeshFactory()
         self.view = QQuickWidget()
         self.view.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
@@ -61,6 +64,23 @@ class MainWindow(QMainWindow):
         leave = QAction(self, shortcut=QKeySequence("Esc"))
         leave.triggered.connect(lambda: self.fullScreen.setChecked(False))
         view.addActions([recentre, self.fullScreen])
+
+        self.glassesMenu = self.menuBar().addMenu("3D &glasses")
+        for name, text, key in (("light", "&Light background", "L"),
+                                ("swapped", "Red lens on the &right", "S"),
+                                ("gentle", "Gentler &depth", "G")):
+            action = self.glassesMenu.addAction(text)
+            action.setShortcut(key)
+            action.setCheckable(True)
+            action.setChecked(self.glasses[name])
+            action.toggled.connect(lambda on, name=name: self.glasses.set(name, on))
+        self.addActions(self.glassesMenu.actions())
+        calibrate = self.glassesMenu.addMenu("&Calibrate")
+        for lens in ("red", "cyan"):
+            action = calibrate.addAction(f"&{lens.capitalize()}…")
+            action.triggered.connect(lambda _, lens=lens: CalibrateDialog(self.glasses, lens, self).show())
+        self.glasses.changed.connect(self.updateGlasses)
+
         # Shortcuts must also work while the menu bar is hidden
         self.addActions([recentre, self.fullScreen, leave])
 
@@ -69,6 +89,23 @@ class MainWindow(QMainWindow):
         for error in self.view.errors():
             print(error.toString(), file=sys.stderr)
         self.updateScale()
+        self.updateGlasses()
+
+    def updateGlasses(self):
+        """Pass the glasses menu on to the scene, if it is one that uses them."""
+        root = self.view.rootObject()
+        stereo = bool(root and root.property("isStereo"))
+        for action in self.glassesMenu.actions():
+            action.setEnabled(stereo)
+        if stereo:
+            red, cyan = self.glasses.colours()
+            root.setProperty("redLight", QVector3D(*red))
+            root.setProperty("cyanLight", QVector3D(*cyan))
+            root.setProperty("redLeak", self.glasses["redLeak"] / 1000)
+            root.setProperty("cyanLeak", self.glasses["cyanLeak"] / 1000)
+            root.setProperty("light", self.glasses["light"])
+            root.setProperty("swapped", self.glasses["swapped"])
+            root.setProperty("strength", 0.5 if self.glasses["gentle"] else 1.0)
 
     def setFullScreen(self, on):
         self.menuBar().setVisible(not on)

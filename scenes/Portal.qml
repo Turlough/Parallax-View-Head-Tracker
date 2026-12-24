@@ -17,9 +17,13 @@ View3D {
     readonly property real halfWidth: halfHeight * width / Math.max(height, 1)
     readonly property real unitsPerCm: 2 * halfHeight / Math.max(height * cmPerPixel, 1)
 
+    // Moves the camera off the point between the eyes, in cm
+    property vector3d eyeShift: Qt.vector3d(0, 0, 0)
+
     // Head position in cm, glided between webcam frames
     property vector3d glide: Qt.vector3d(0, 0, 60)
-    readonly property vector3d eye: Qt.vector3d(glide.x * unitsPerCm, glide.y * unitsPerCm,
+    readonly property vector3d eye: Qt.vector3d((glide.x + eyeShift.x) * unitsPerCm,
+                                                (glide.y + eyeShift.y) * unitsPerCm,
                                                 Math.max(glide.z, 25) * unitsPerCm)
 
     // Drawing every pixel of a big screen is too much for a mid-range card

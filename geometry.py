@@ -396,6 +396,66 @@ def fireback(width, height):
     return surface(np.stack([x, y, relief], -1), uv_scale=0.04)
 
 
+def rods(ends, thickness, sides=8):
+    """Round bars between pairs of points: ends is n x 2 x 3."""
+    ends = np.asarray(ends, float)
+    along = ends[:, 1] - ends[:, 0]
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    helper = np.where(np.abs(along[:, [1]]) < 0.9, [[0.0, 1, 0]], [[1.0, 0, 0]])
+    u = np.cross(helper, along)
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    v = np.cross(along, u)
+    a = np.linspace(0, 2 * np.pi, sides + 1)[:, None]
+    normal = np.cos(a) * u[:, None] + np.sin(a) * v[:, None]              # n x sides x 3
+    pos = ends[:, :, None] + normal[:, None] * thickness / 2              # n x 2 x sides x 3
+    nor = np.broadcast_to(normal[:, None], pos.shape)
+    one = grid_indices(2, sides + 1)[::-1]
+    idx = (np.arange(len(ends))[:, None] * 2 * (sides + 1) + one).ravel()
+    pos = pos.reshape(-1, 3)
+    return pos, nor.reshape(-1, 3), pos[:, :2], None, idx
+
+
+def wireframe(kind, radius, thickness):
+    """The edges of a regular solid, with a ball at each corner to look at."""
+    g = (1 + 5**0.5) / 2
+    signs = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+
+    def rolled(a, b):
+        flat = [(0, p * a, q * b) for p in (-1, 1) for q in (-1, 1)]
+        return np.array([np.roll(c, k) for c in flat for k in range(3)], float)
+
+    points = {"tetrahedron": lambda: signs[signs.prod(1) > 0],
+              "cube": lambda: signs,
+              "octahedron": lambda: np.vstack([np.eye(3), -np.eye(3)]),
+              "icosahedron": lambda: rolled(1, g),
+              "dodecahedron": lambda: np.vstack([signs, rolled(1 / g, g)])}[kind]()
+    points *= radius / np.linalg.norm(points[0])
+    gaps = np.linalg.norm(points[:, None] - points, axis=-1)
+    i, j = np.nonzero(np.triu(gaps < gaps[gaps > 1e-6].min() * 1.01, 1))
+    parts = [rods(np.stack([points[i], points[j]], 1), thickness)]
+    t = np.linspace(-np.pi / 2, np.pi / 2, 9)
+    ball = np.stack([np.cos(t), np.sin(t)], -1) * thickness * 1.25
+    for p in points:
+        pos, *rest = revolve(ball, 12, 360)
+        parts.append((pos + p, *rest))
+    starts = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
+    return (*(np.concatenate([p[k] for p in parts]) for k in range(3)),
+            None, np.concatenate([p[4] + s for p, s in zip(parts, starts)]))
+
+
+def grid_room(columns, rows, deep, step):
+    """Lines ruled on the walls, floor, ceiling and back of a room behind z = 0."""
+    w, h, d = columns * step / 2, rows * step / 2, deep * step
+    lines = []
+    for x in np.linspace(-w, w, columns + 1):
+        lines += [[(x, y, 0), (x, y, -d)] for y in (-h, h)] + [[(x, -h, -d), (x, h, -d)]]
+    for y in np.linspace(-h, h, rows + 1):
+        lines += [[(x, y, 0), (x, y, -d)] for x in (-w, w)] + [[(-w, y, -d), (w, y, -d)]]
+    for z in np.linspace(-step, -d, deep):
+        lines += [[(-w, y, z), (w, y, z)] for y in (-h, h)] + [[(x, -h, z), (x, h, z)] for x in (-w, w)]
+    return rods(lines, 0.22, 6)
+
+
 class MeshFactory(QObject):
     """Makes meshes for QML, sharing one copy between identical requests."""
 
@@ -429,6 +489,15 @@ class MeshFactory(QObject):
     def arcadeBay(self, width, archRadius, height, depth):
         """A wall with an arched opening, springing from y = 0 at x = 0."""
         return self._get(arcade_bay, width, archRadius, height, depth)
+
+    @pyqtSlot(str, float, float, result=QQuick3DGeometry)
+    def wireframe(self, kind, radius, thickness):
+        """A regular solid, such as "cube" or "icosahedron", made of rods."""
+        return self._get(wireframe, kind, radius, thickness)
+
+    @pyqtSlot(int, int, int, float, result=QQuick3DGeometry)
+    def gridRoom(self, columns, rows, deep, step):
+        return self._get(grid_room, columns, rows, deep, step)
 
     @pyqtSlot(float, float, int, result=QQuick3DGeometry)
     def burntLog(self, radius, length, seed):
