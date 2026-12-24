@@ -25,13 +25,23 @@ class Paralax(ShowBase):
     scaleY = 1 / 2
     scaleZ = 1 / 15
 
-    haar = "haarcascade_frontalface_default.xml"
+    # The scale factors above assume face coordinates in a 300x300 frame
+    frameSize = 300
+
+    model = "models/face_detection_yunet_2026may.onnx"
+    minConfidence = 0.7
 
     def __init__(self):
         ShowBase.__init__(self)
 
         self.cap = cv2.VideoCapture(0)
-        self.classifier = cv2.CascadeClassifier(self.haar)
+        if not self.cap.isOpened():
+            raise SystemExit("Could not open the webcam")
+
+        width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        self.detector = cv2.FaceDetectorYN.create(
+            self.model, "", (width, height), self.minConfidence)
 
         self.scene = self.loader.loadModel('models/abstractroom')
         self.scene.reparentTo(self.render)
@@ -64,16 +74,25 @@ class Paralax(ShowBase):
 
     def findFace(self):
 
-        _, frame = self.cap.read()
-        frame = cv2.resize(frame, (300, 300))
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        faces = self.classifier.detectMultiScale(gray, 1.3, 5)
+        ok, frame = self.cap.read()
+        if not ok:
+            return
 
-        if(len(faces) > 0):
+        _, faces = self.detector.detect(frame)
 
-            (x, y, w, h) = faces[0]
-            centerX = x + (w / 2)
-            centerZ = y + (h / 2)
+        if faces is not None:
+
+            # Each face is: box x, y, w, h, then x, y pairs for the right eye,
+            # left eye, nose and mouth corners, then the confidence score.
+            face = faces[0]
+            height, width = frame.shape[:2]
+            unitX = self.frameSize / width
+            unitZ = self.frameSize / height
+
+            # Track the point midway between the eyes
+            centerX = (face[4] + face[6]) / 2 * unitX
+            centerZ = (face[5] + face[7]) / 2 * unitZ
+            w = face[2] * unitX
 
             self.x = self.startX - centerX * self.scaleX
             self.z = self.startZ - centerZ * self.scaleZ
