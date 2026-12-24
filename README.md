@@ -1,13 +1,26 @@
-# Paralax for Webcam
-OpenCV face tracking controls the camera view on a 3D scene.
-As the viewer's head moves, the perspective on the scene changes accordingly.
-This gives a pseudo-3D effect of being able to peer behind things,
-by moving your head.
+# Parallax for Webcam
+Your webcam tracks your head, and the view changes as if the window were a real
+pane of glass with a 3D scene behind it. Lean to peer around things.
 
 ## Running
 Needs a webcam and [uv](https://docs.astral.sh/uv/). From the project folder:
 
-    uv run parallax.py
+    uv run main.py
 
+Sit in front of the screen and press **C** to make that the straight-on view.
+**F11** switches to full screen, and **Esc** leaves it.
+
+## Files
+- `main.py`: the PyQt6 window and menus
+- `tracker.py`: webcam, face detection and smoothing
+- `geometry.py`: procedural meshes, which scenes use through `mesh`
+- `scenes/Portal.qml`: the off-axis camera that every scene builds on
+- `scenes/Orrery.qml`: the Orrery scene
+- `tools/make_textures.py`: regenerates the textures in `assets/`
+
+To add a scene, write a QML file in `scenes/` based on `Portal`, then add it to
+`SCENES` in `main.py`.
+
+## Credits
 Face detection uses OpenCV's YuNet model, from
 [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT licence).
