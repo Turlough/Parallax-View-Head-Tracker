@@ -8,6 +8,9 @@ Item {
 
     property real cmPerPixel: 0.025
     property bool swapped: false        // true if the red lens is on the right
+    property bool natural: false        // the scene brings its own light background
+    property real fogNear: -60          // distances behind the glass
+    property real fogFar: 210
     property bool light: true           // dark on light, which hides ghosts best
     property vector3d redLight: Qt.vector3d(1, 0, 0)
     property vector3d cyanLight: Qt.vector3d(0, 1, 1)
@@ -33,16 +36,16 @@ Item {
     }
     component EyeEnvironment: SceneEnvironment {
         backgroundMode: SceneEnvironment.Color
-        clearColor: "black"
+        clearColor: stereo.natural ? "white" : "black"
         antialiasingMode: SceneEnvironment.MSAA
         antialiasingQuality: SceneEnvironment.High
         tonemapMode: SceneEnvironment.TonemapModeNone
         fog: Fog {
             enabled: true
-            color: "black"
+            color: stereo.natural ? "white" : "black"
             depthEnabled: true
-            depthNear: 60
-            depthFar: 330
+            depthNear: redEye.eye.z + stereo.fogNear
+            depthFar: redEye.eye.z + stereo.fogFar
         }
     }
 
@@ -59,7 +62,7 @@ Item {
                 property TextureInput otherEye: TextureInput {
                     texture: Texture { sourceItem: redEye }
                 }
-                property real light: stereo.light ? 1 : 0
+                property real light: stereo.light && !stereo.natural ? 1 : 0
                 property vector3d redLight: stereo.redLight
                 property vector3d cyanLight: stereo.cyanLight
                 property real redLeak: stereo.redLeak

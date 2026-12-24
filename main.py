@@ -19,6 +19,7 @@ SCENES = {
     "Neon City": "NeonCity.qml",
     "The Stove": "Stove.qml",
     "Wireframe (3D glasses)": "Wireframe.qml",
+    "Foggy Forest (3D glasses)": "Forest.qml",
 }
 SCENE_DIR = Path(__file__).parent / "scenes"
 

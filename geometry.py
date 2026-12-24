@@ -32,6 +32,14 @@ def surface(grid, uv=None, loop=False, uv_scale=1.0):
     return pos, n.reshape(-1, 3), uv, None, grid_indices(*grid.shape[:2])[::-1]
 
 
+def merge(parts):
+    """Join (pos, normal, uv, colour, index) meshes into one."""
+    starts = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
+    colour = None if parts[0][3] is None else np.concatenate([p[3] for p in parts])
+    return (*(np.concatenate([p[k] for p in parts]) for k in range(3)), colour,
+            np.concatenate([p[4] + s for p, s in zip(parts, starts)]))
+
+
 def cells(x, y, size, rng, wrap=None):
     """Cracked-mud pattern: distance to the nearest cell centre and the gap to
     the next nearest, both in cells. `wrap` is the length y repeats over."""
@@ -355,9 +363,7 @@ def burnt_log(radius, length, seed):
         return surface(disc, crack_uv(c, np.full_like(c, 0.75)), loop=True)
 
     parts = [surface(grid, crack_uv(crack, heat), loop=True), cap(grid[0], True), cap(grid[-1], False)]
-    starts = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
-    return (*(np.concatenate([p[i] for p in parts]) for i in range(3)),
-            None, np.concatenate([p[4] + s for p, s in zip(parts, starts)]))
+    return merge(parts)
 
 
 def ember_bed(width, depth, seed):
@@ -438,9 +444,7 @@ def wireframe(kind, radius, thickness):
     for p in points:
         pos, *rest = revolve(ball, 12, 360)
         parts.append((pos + p, *rest))
-    starts = np.cumsum([0] + [len(p[0]) for p in parts[:-1]])
-    return (*(np.concatenate([p[k] for p in parts]) for k in range(3)),
-            None, np.concatenate([p[4] + s for p, s in zip(parts, starts)]))
+    return merge(parts)
 
 
 def grid_room(columns, rows, deep, step):
@@ -454,6 +458,150 @@ def grid_room(columns, rows, deep, step):
     for z in np.linspace(-step, -d, deep):
         lines += [[(-w, y, z), (w, y, z)] for y in (-h, h)] + [[(x, -h, z), (x, h, z)] for x in (-w, w)]
     return rods(lines, 0.22, 6)
+
+
+def tube(path, radii, sides, flutes=0.0):
+    """A tapering branch along a path, with bark UVs."""
+    path, radii = np.asarray(path, float), np.asarray(radii, float)
+    along = np.gradient(path, axis=0)
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    helper = [1.0, 0, 0] if abs(along[0][0]) < 0.8 else [0, 0, 1.0]
+    u = np.cross(helper, along)
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    v = np.cross(along, u)
+    a = np.linspace(0, 2 * np.pi, sides + 1)
+    r = radii[:, None] * (1 + flutes * np.sin(a * 5 + 1) * (radii / radii[0])[:, None] ** 3)
+    grid = path[:, None] + r[..., None] * (np.cos(a)[:, None] * u[:, None] + np.sin(a)[:, None] * v[:, None])
+    length = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
+    wraps = max(1, round(radii[0] * 0.6))
+    uv = np.stack(np.broadcast_arrays(a / (2 * np.pi) * wraps, length[:, None] / 14), -1)
+    return surface(grid, uv.reshape(-1, 2), loop=True)
+
+
+def grow(rng, start, heading, length, radius, level, parts):
+    """Add a branch, and the smaller ones that split from it."""
+    steps = (18, 8, 6, 4)[level]
+    heading = heading / np.linalg.norm(heading)
+    path = [np.asarray(start, float)]
+    for i in range(steps):
+        wander = rng.normal(0, (0.035, 0.16, 0.22, 0.25)[level], 3)
+        lift = (0.05, 0.05, 0.02, 0.0)[level]
+        heading = heading + wander + [0, lift, 0]
+        heading /= np.linalg.norm(heading)
+        path.append(path[-1] + heading * length / steps)
+    path = np.array(path)
+    t = np.linspace(0, 1, steps + 1)
+    radii = radius * (1 - 0.82 * t)
+    if level == 0:
+        radii += radius * 0.9 * np.exp(-t * 26)           # roots flare out
+    parts.append(tube(path, radii, (14, 7, 5, 4)[level], flutes=0.12 if level == 0 else 0))
+    if level == 3:
+        return
+    for at in np.linspace((0.22, 0.25, 0.2)[level], 0.97, (17, 6, 4)[level]) + rng.uniform(-0.03, 0.03):
+        k = int(at * steps)
+        origin = path[k] + (path[min(k + 1, steps)] - path[k]) * (at * steps - k)
+        side = np.cross(path[min(k + 1, steps)] - path[max(k - 1, 0)], rng.standard_normal(3))
+        side /= np.linalg.norm(side)
+        ahead = (path[min(k + 1, steps)] - path[max(k - 1, 0)])
+        ahead /= np.linalg.norm(ahead)
+        child = length * (0.42, 0.45, 0.42)[level] * rng.uniform(0.5, 1.1) * (1.15 - 0.75 * at)
+        grow(rng, origin, side + ahead * rng.uniform(0.15, 0.7), child,
+             max(radius * (1 - 0.82 * at) * 0.42, 0.035), level + 1, parts)
+
+
+def tree(seed):
+    """A bare winter tree about 75 units tall, standing on y = 0."""
+    rng = np.random.default_rng(seed)
+    parts = []
+    grow(rng, [0, -1.5, 0], np.array([0, 1.0, 0]), 75, 2.0, 0, parts)
+    return merge(parts)
+
+
+def bough(seed):
+    """A branch curving from beside the path out through the glass."""
+    rng = np.random.default_rng(seed)
+    bend = np.array([(31.5, 10.5, -17), (18, 11, -4), (9, 4, 6), (3, 2, 13)], float)
+    t = np.linspace(0, 1, 26)[:, None]
+    path = ((1 - t) ** 3 * bend[0] + 3 * (1 - t) ** 2 * t * bend[1]
+            + 3 * (1 - t) * t**2 * bend[2] + t**3 * bend[3])
+    parts = [tube(path, 1.0 - 0.86 * t[:, 0], 12)]
+    for at in (0.22, 0.35, 0.46, 0.57, 0.66, 0.82, 0.90):
+        k = int(at * 25)
+        heading = (path[k + 1] - path[k]) / np.linalg.norm(path[k + 1] - path[k])
+        side = np.array([rng.uniform(-0.5, 0.5), rng.choice([-1, 1]) * rng.uniform(0.4, 1), rng.uniform(-0.3, 0.3)])
+        grow(rng, path[k], heading * 0.8 + side, 10 * (1.15 - at), 0.34 * (1.2 - at), 2, parts)
+    return merge(parts)
+
+
+def path_centre(z):
+    return 11 * np.sin(z / 62) * np.clip(-z / 60, 0, 1)
+
+
+def ground_height(x, z):
+    """Rolling ground, with a path worn into it."""
+    off = np.abs(x - path_centre(z))
+    bumps = 0.9 * np.sin(x * 0.11 + 1) * np.cos(z * 0.08) + 0.5 * np.sin(x * 0.23 + z * 0.19)
+    banks = 3.0 * (1 - np.exp(-((off / 17) ** 2)))
+    return -21 + banks + bumps * np.clip(off / 12, 0.15, 1) + 0.006 * np.clip(-z - 80, 0, None)
+
+
+def forest_floor():
+    x, z = np.meshgrid(np.linspace(-190, 190, 200), np.linspace(20, -360, 220))
+    return surface(np.stack([x, ground_height(x, z), z], -1), np.stack([x, z], -1).reshape(-1, 2) / 26)
+
+
+def forest_layout(seed):
+    """Where each tree stands: kept off the path, and apart from one another."""
+    rng = np.random.default_rng(seed)
+    trees = [(31.0, -17.0), (-27.0, -13.0)]               # the first one holds the bough
+    for _ in range(6000):
+        z = -20 - 300 * rng.random() ** 1.2
+        x = rng.uniform(-1, 1) * (45 - z * 0.62)
+        if abs(x - path_centre(z)) > 12 and all(np.hypot(x - a, z - b) > 13 for a, b in trees):
+            trees.append((x, z))
+        if len(trees) == 78:
+            break
+    return [{"x": float(x), "y": float(ground_height(x, z)), "z": float(z), "kind": i % 6 + 1,
+             "turn": float(rng.uniform(0, 360)), "lean": float(rng.normal(0, 2.0)) if i else 0.0,
+             "size": float(rng.uniform(0.75, 1.25))} for i, (x, z) in enumerate(trees)]
+
+
+def ferns(seed):
+    """Clumps of fern along the banks of the path, as one mesh."""
+    rng = np.random.default_rng(seed)
+    corners, shades = [], []
+    for _ in range(170):
+        z = 4 - 150 * rng.random() ** 1.4
+        x = path_centre(z) + rng.choice([-1, 1]) * (6.5 + 30 * rng.random() ** 1.5)
+        root = np.array([x, ground_height(x, z) - 0.2, z])
+        size = rng.uniform(0.65, 1.25)
+        for turn in np.linspace(0, 2 * np.pi, 10, endpoint=False) + rng.uniform(0, 0.5, 10):
+            out = np.array([np.cos(turn), 0, np.sin(turn)])
+            across = np.array([-out[2], 0, out[0]])
+            reach, lift = size * rng.uniform(3.6, 5.2), size * rng.uniform(3.0, 5.0)
+            t = np.linspace(0.12, 1, 17)[:, None]
+            rib = root + out * reach * t + np.array([0, 1, 0]) * lift * (t * 1.9 - t**2 * 1.45)
+            wide = size * 1.05 * np.sin(np.pi * np.clip(t * 0.86 + 0.10, 0, 1)) + 0.03
+            step = np.gradient(rib, axis=0)
+            for s in (-1, 1):                             # leaflets, as pointed slivers
+                tip = rib + s * across * wide + step * 0.9 - [0, 0.12, 0] * wide
+                corners.append(np.stack([rib - step * 0.32, rib + step * 0.32, tip], 1))
+                shades.append(np.repeat(rng.uniform(0.45, 1.0) * (0.45 + 0.55 * t), 3, 1))
+    pos = np.concatenate(corners)
+    normal = np.cross(pos[:, 1] - pos[:, 0], pos[:, 2] - pos[:, 0])
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+    normal *= np.where(normal[:, [1]] < 0, -1, 1)
+    shade = np.concatenate(shades).ravel()
+    pos = pos.reshape(-1, 3)
+    return (pos, np.repeat(normal, 3, 0), pos[:, [0, 2]],
+            np.stack([shade, shade, shade, np.ones_like(shade)], -1), np.arange(len(pos)))
+
+
+def leaf():
+    """A small curled leaf, pointed at both ends."""
+    t, s = np.meshgrid(np.linspace(-1, 1, 9), np.linspace(-1, 1, 5))
+    wide = 0.52 * np.cos(t * np.pi / 2) ** 0.8
+    return surface(np.stack([t, 0.25 * t**2 + 0.22 * np.abs(s) * wide, -s * wide], -1))
 
 
 class MeshFactory(QObject):
@@ -498,6 +646,31 @@ class MeshFactory(QObject):
     @pyqtSlot(int, int, int, float, result=QQuick3DGeometry)
     def gridRoom(self, columns, rows, deep, step):
         return self._get(grid_room, columns, rows, deep, step)
+
+    @pyqtSlot(int, result=QQuick3DGeometry)
+    def tree(self, seed):
+        return self._get(tree, seed)
+
+    @pyqtSlot(int, result=QQuick3DGeometry)
+    def bough(self, seed):
+        return self._get(bough, seed)
+
+    @pyqtSlot(int, result=QQuick3DGeometry)
+    def ferns(self, seed):
+        return self._get(ferns, seed)
+
+    @pyqtSlot(result=QQuick3DGeometry)
+    def forestFloor(self):
+        return self._get(forest_floor)
+
+    @pyqtSlot(result=QQuick3DGeometry)
+    def leaf(self):
+        return self._get(leaf)
+
+    @pyqtSlot(int, result="QVariantList")
+    def forestLayout(self, seed):
+        """Position, turn, lean, size and kind of every tree."""
+        return forest_layout(seed)
 
     @pyqtSlot(float, float, int, result=QQuick3DGeometry)
     def burntLog(self, radius, length, seed):

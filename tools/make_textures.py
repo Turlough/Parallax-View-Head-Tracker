@@ -283,9 +283,44 @@ def soot():
                                                    np.clip(a, 0, 1)]) * 255).astype(np.uint8))
 
 
+def bark():
+    s = 1024
+    # Fissures run along the trunk, which is down the image
+    height = np.clip(np.abs(noise(s, s, 1.35, 0.22) - 0.5) * 5, 0, 1)
+    tone = 0.10 + 0.34 * height + 0.22 * (noise(s, s, 1.0) - 0.5)
+    lichen = np.clip((noise(s, s, 1.5) - 0.62) * 5, 0, 1)
+    save("bark.jpg", np.repeat((tone * (1 - lichen) + 0.55 * lichen)[..., None], 3, -1))
+    save("bark_normal.png", normals(cv2.GaussianBlur(height.astype(np.float32), (0, 0), 1.5), 5))
+
+
+def litter():
+    """Fallen leaves. Plenty of small detail gives the eyes something to match."""
+    s = 1024
+    img = np.full((s, s), 40, np.uint8)
+    for i in range(5200):
+        x, y = rng.integers(0, s, 2)
+        shade = int(np.clip(rng.normal(60 + 60 * i / 5200, 34), 12, 215))
+        size = (int(rng.integers(8, 20)), int(rng.integers(3, 8)))
+        angle = int(rng.integers(0, 180))
+        for ox in (-s, 0, s):                             # wrap round, so that it tiles
+            for oy in (-s, 0, s):
+                if -24 < x + ox < s + 24 and -24 < y + oy < s + 24:
+                    centre = (int(x + ox), int(y + oy))
+                    cv2.ellipse(img, centre, size, angle, 0, 360, shade, -1, cv2.LINE_AA)
+                    cv2.ellipse(img, centre, (size[0], 0), angle, 0, 360, shade // 2, 1, cv2.LINE_AA)
+    save("litter.jpg", np.repeat(img[..., None] / 255, 3, -1))
+
+
+def mist():
+    h, w = 256, 1024
+    y, x = np.mgrid[-1:1:h * 1j, -1:1:w * 1j]
+    a = np.clip(1 - x**2, 0, 1) * np.clip(1 - y**2, 0, 1) ** 1.5 * np.clip((noise(h, w, 1.7) - 0.25) * 2, 0, 1)
+    cv2.imwrite(str(OUT / "mist.png"), (np.dstack([np.ones((h, w, 3)), a]) * 255).astype(np.uint8))
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     for make in (floor, stone, planets, sky, dust, environment,
                  windows, signs, street, rain, hologram, city_environment,
-                 fire_noise, iron, soot):
+                 fire_noise, iron, soot, bark, litter, mist):
         make()

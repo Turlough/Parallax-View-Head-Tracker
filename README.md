@@ -20,6 +20,7 @@ Sit in front of the screen and press **C** to make that the straight-on view.
 - `scenes/NeonCity.qml`: a rainy balcony above flying traffic
 - `scenes/Stove.qml`: through the glass door of a cast iron stove
 - `scenes/Wireframe.qml`: floating shapes for red-cyan 3D glasses
+- `scenes/Forest.qml`: a foggy wood with a robin, for the same glasses
 - `scenes/StereoPortal.qml`: a `Portal` that draws one view per eye for the glasses
 - `scenes/fire.frag`, `scenes/embers.frag`: the shaders for its flames and coals
 - `tools/make_textures.py`: regenerates the textures in `assets/`
