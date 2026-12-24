@@ -15,6 +15,7 @@ from tracker import Camera, Head
 
 SCENES = {
     "The Orrery": "Orrery.qml",
+    "Neon City": "NeonCity.qml",
 }
 SCENE_DIR = Path(__file__).parent / "scenes"
 

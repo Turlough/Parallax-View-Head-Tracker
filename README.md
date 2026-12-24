@@ -15,7 +15,8 @@ Sit in front of the screen and press **C** to make that the straight-on view.
 - `tracker.py`: webcam, face detection and smoothing
 - `geometry.py`: procedural meshes, which scenes use through `mesh`
 - `scenes/Portal.qml`: the off-axis camera that every scene builds on
-- `scenes/Orrery.qml`: the Orrery scene
+- `scenes/Orrery.qml`: a moonlit library with a clockwork solar system
+- `scenes/NeonCity.qml`: a rainy balcony above flying traffic
 - `tools/make_textures.py`: regenerates the textures in `assets/`
 
 To add a scene, write a QML file in `scenes/` based on `Portal`, then add it to

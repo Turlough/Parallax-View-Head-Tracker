@@ -152,7 +152,109 @@ def environment():
     cv2.imwrite(str(OUT / "hall.hdr"), img[..., ::-1].astype(np.float32))
 
 
+NEON = [(1.0, 0.16, 0.55), (0.10, 0.85, 1.0), (1.0, 0.55, 0.12), (0.62, 0.25, 1.0),
+        (0.25, 1.0, 0.60), (1.0, 0.25, 0.20)]
+
+
+def windows():
+    """Tower facade, 16 x 16 windows: wall colour, and the light from inside."""
+    s, n = 2048, 16
+    c = s // n
+    wall = 0.10 + 0.10 * noise(s, s, 1.2)[..., None] * [0.9, 1.0, 1.15]
+    glow = np.zeros((s, s, 3))
+    y, x = np.mgrid[0:c, 0:c] / c
+    pane = (x > 0.14) & (x < 0.86) & (y > 0.18) & (y < 0.80)
+    frame = pane & ((np.abs(x - 0.5) < 0.015) | (np.abs(y - 0.36) < 0.012))
+    for row in range(n):
+        busy = rng.choice([0.12, 0.35, 0.65], p=[0.4, 0.4, 0.2])
+        for col in range(n):
+            at = np.s_[row * c:(row + 1) * c, col * c:(col + 1) * c]
+            wall[at][pane] = [0.015, 0.02, 0.03]
+            wall[at][y > 0.95] *= 0.5                     # line between floors
+            if rng.random() > busy:
+                continue
+            tint = np.array([(1.0, 0.72, 0.38), (1.0, 0.86, 0.62), (0.62, 0.85, 1.0),
+                             (1.0, 0.35, 0.60)][rng.choice(4, p=[0.5, 0.25, 0.17, 0.08])])
+            room = 0.45 + 0.55 * np.exp(-((x - rng.uniform(0.3, 0.7)) ** 2 + (y - 0.2) ** 2) * 7)
+            style = rng.random()
+            if style < 0.3:                               # blinds
+                room = room * np.where(y < rng.uniform(0.35, 0.8), 0.5 + 0.3 * (y * 26 % 1 > 0.4), 1)
+            elif style < 0.5:                             # curtains
+                room = room * np.where(np.abs(x - 0.5) > rng.uniform(0.12, 0.28), 0.45, 1)
+            elif style < 0.68:                            # someone at home
+                px = rng.uniform(0.3, 0.7)
+                body = (np.abs(x - px) < 0.075) & (y > 0.52)
+                room = np.where(body | (np.hypot(x - px, y - 0.46) < 0.045), 0.10, room)
+            glow[at] = (room * pane * ~frame)[..., None] * tint * rng.uniform(0.35, 1.0)
+    save("tower.jpg", wall)
+    save("tower_glow.jpg", glow)
+
+
+def signs():
+    """Neon signs: bright tubes around a dark board."""
+    font = cv2.FONT_HERSHEY_DUPLEX
+    for i, text in enumerate(["NOODLES", "HOTEL", "ARCADE", "TEA", "MOON BAR", "RAMEN", "VINYL", "24H"]):
+        colour, border = np.array(NEON[i % 6]), np.array(NEON[(i + 1) % 6])
+        letters = text.replace(" ", "")
+        w, h = 160, 60 + 104 * len(letters)
+        tube, edge = np.zeros((h, w), np.uint8), np.zeros((h, w), np.uint8)
+        for k, ch in enumerate(letters):
+            (tw, th), _ = cv2.getTextSize(ch, font, 3, 7)
+            cv2.putText(tube, ch, ((w - tw) // 2, 82 + 104 * k + (th - 64) // 2 + 18), font, 3, 255, 7, cv2.LINE_AA)
+        cv2.rectangle(edge, (12, 12), (w - 13, h - 13), 255, 5, cv2.LINE_AA)
+        img = np.full((h, w, 3), 0.012)
+        for shape, c in ((tube, colour), (edge, border)):
+            shape = shape.astype(np.float32) / 255
+            halo = cv2.GaussianBlur(shape, (0, 0), 11) * 0.9
+            img = img + halo[..., None] * c + shape[..., None] * (0.72 * c + 0.28)
+        save(f"sign_{i}.jpg", img)
+
+
+def street():
+    """The road far below: wet tarmac smeared with reflected neon."""
+    h, w = 1024, 512
+    img = np.zeros((h, w, 3), np.float32) + [0.010, 0.012, 0.022]
+    for _ in range(260):
+        bright = rng.uniform(0.1, 0.5)
+        x = int(rng.choice([rng.uniform(0, 90), rng.uniform(w - 90, w), rng.uniform(0, w)]))
+        cv2.ellipse(img, (x, int(rng.integers(0, h))), (int(rng.integers(3, 12)), int(rng.integers(40, 170))),
+                    0, 0, 360, [float(v * bright) for v in NEON[rng.choice(4)]], -1)
+    img = cv2.GaussianBlur(img, (0, 0), 13, borderType=cv2.BORDER_REFLECT)
+    save("street.jpg", img * (0.45 + 1.1 * noise(h, w, 1.1)[..., None]))
+
+
+def rain():
+    y, x = np.mgrid[-1:1:128j, -1:1:128j]
+    a = np.exp(-(x / 0.022) ** 2) * np.clip(1 - np.abs(y), 0, 1) ** 1.5
+    img = np.dstack([np.ones((128, 128, 3)), a])
+    cv2.imwrite(str(OUT / "rain.png"), (img * 255).astype(np.uint8))
+
+
+def hologram():
+    s = 512
+    y, x = np.mgrid[0:s, 0:s] / s
+    lines = np.maximum(np.exp(-(((x * 16) % 1 - 0.5) / 0.05) ** 2), np.exp(-(((y * 10) % 1 - 0.5) / 0.04) ** 2))
+    land = noise(s, s, 1.7) > 0.54
+    img = (0.10 + 0.5 * land + 0.8 * lines) * (0.65 + 0.35 * ((y * 90) % 1 > 0.4))
+    save("hologram.jpg", img[..., None] * [0.25, 0.9, 1.0])
+
+
+def city_environment():
+    """HDR panorama of the canyon, for wet metal to reflect."""
+    h, w = 256, 512
+    v, u = np.mgrid[0:h, 0:w]
+    u, v = u / w, v / h
+    img = ramp(v, (0, (0.02, 0.02, 0.06)), (0.5, (0.20, 0.07, 0.24)), (1, (0.02, 0.05, 0.08)))
+    for _ in range(70):
+        cu, cv_ = rng.random(), rng.uniform(0.25, 0.72)
+        du = (u - cu + 0.5) % 1 - 0.5
+        g = np.exp(-((du / rng.uniform(0.004, 0.012)) ** 2 + ((v - cv_) / rng.uniform(0.02, 0.07)) ** 2))
+        img = img + g[..., None] * np.array(NEON[rng.integers(6)]) * rng.uniform(1, 5)
+    cv2.imwrite(str(OUT / "city.hdr"), img[..., ::-1].astype(np.float32))
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
-    for make in (floor, stone, planets, sky, dust, environment):
+    for make in (floor, stone, planets, sky, dust, environment,
+                 windows, signs, street, rain, hologram, city_environment):
         make()

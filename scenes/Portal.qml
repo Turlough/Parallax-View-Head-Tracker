@@ -11,6 +11,7 @@ View3D {
     id: portal
 
     property real cmPerPixel: 0.025
+    property real time: 0               // seconds, for scenes to animate with
 
     readonly property real halfHeight: 17
     readonly property real halfWidth: halfHeight * width / Math.max(height, 1)
@@ -41,6 +42,7 @@ View3D {
     FrameAnimation {
         running: true
         onTriggered: {
+            portal.time += frameTime
             const a = 1 - Math.exp(-frameTime / 0.05)
             const g = portal.glide
             portal.glide = Qt.vector3d(g.x + (head.x - g.x) * a, g.y + (head.y - g.y) * a,

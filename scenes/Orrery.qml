@@ -7,12 +7,6 @@ import QtQuick3D.Particles3D
 Portal {
     id: scene
 
-    property real time: 0
-    FrameAnimation {
-        running: true
-        onTriggered: scene.time += frameTime
-    }
-
     readonly property real floorY: -20
     readonly property int bays: 8
     readonly property real bay: 28

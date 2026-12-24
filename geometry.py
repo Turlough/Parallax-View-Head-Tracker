@@ -166,6 +166,130 @@ def bookcase(width, height, shelves, seed):
     return boxes(c, s, k)
 
 
+NEON = np.array([[1, .16, .55], [.10, .85, 1], [1, .55, .12], [.62, .25, 1]])
+
+
+def towers(seed):
+    """Blocks making up the city: lists of (centre, size, is top tier, faces street)."""
+    rng = np.random.default_rng(seed)
+    ground, blocks = -130, []
+
+    def tower(x, z, w, d, top, side):
+        """Stack one to three tiers, each narrower than the one below."""
+        low, tiers = ground, rng.integers(1, 4) if top > 20 else 1
+        for t in range(tiers):
+            high = top if t == tiers - 1 else low + (top - low) * rng.uniform(0.55, 0.8)
+            blocks.append(([x, (low + high) / 2, z], [w, high - low, d], t == tiers - 1, side))
+            low = high
+            w, d = w * rng.uniform(0.6, 0.85), d * rng.uniform(0.6, 0.85)
+
+    for side in (-1, 1):
+        z = 40.0
+        while z > -700:
+            d = rng.uniform(28, 52)
+            if not -235 < z - d / 2 < -165:               # leave a side street
+                w = rng.uniform(34, 50)
+                top = rng.uniform(35, 120) if z > -120 else rng.uniform(-15, 150)
+                tower(side * (37 + rng.uniform(0, 6) + w / 2), z - d / 2, w, d, top, -side)
+            z -= d + rng.uniform(2, 6)
+        for z in np.arange(-60, -760, -75):               # taller row behind
+            tower(side * rng.uniform(115, 150), z, 50, 48, rng.uniform(90, 260), -side)
+    for x in np.arange(-200, 201, 50):                    # and the far end
+        tower(x, -860 + rng.uniform(-40, 40), 42, 42, rng.uniform(60, 230), 0)
+    return blocks
+
+
+def facades(seed):
+    """Tower walls, with UVs that tile a 16 x 16 window texture."""
+    rng = np.random.default_rng(seed + 1)
+    blocks = towers(seed)
+    centre, size = (np.array([b[i] for b in blocks], float) for i in (0, 1))
+    tint = rng.uniform(0.5, 1.2, (len(blocks), 1)) * rng.uniform(0.8, 1.1, (len(blocks), 3))
+    pos, nor, _, colour, idx = boxes(centre, size, tint)
+
+    # Corners come out face by face, then block by block, so match that order
+    per_corner = np.tile(np.repeat(np.arange(len(blocks)), 4), 6)
+    floor_height = rng.uniform(4.2, 6.0, len(blocks))[per_corner]
+    shift = rng.integers(0, 16, (len(blocks), 2))[per_corner]
+    across = np.where(np.abs(nor[:, 0]) > 0.5, pos[:, 2], pos[:, 0])
+    uv = np.stack([across / floor_height, pos[:, 1] / floor_height], -1)
+    uv = (uv + shift) / 16
+    uv[np.abs(nor[:, 1]) > 0.5] = 0.001                   # plain roofs
+    return pos, nor, uv, colour, idx
+
+
+def neon_trim(seed):
+    """Glowing strips on the towers. Colours above 1 are what makes them bloom."""
+    rng = np.random.default_rng(seed + 2)
+    c, s, k = [], [], []
+    for (x, y, z), (w, h, d), top, side in towers(seed):
+        colour = NEON[rng.integers(len(NEON))] * rng.uniform(1.2, 2.4)
+        roof = y + h / 2
+        if top and rng.random() < 0.6:                    # outline the roof
+            for sx in (-1, 1):
+                c.append([x + sx * w / 2, roof, z]), s.append([0.5, 0.5, d + 0.5]), k.append(colour)
+                c.append([x, roof, z + sx * d / 2]), s.append([w + 0.5, 0.5, 0.5]), k.append(colour)
+        if side and rng.random() < 0.45:                  # corners facing the street
+            for sz in (-1, 1):
+                c.append([x + side * w / 2, y, z + sz * d / 2]), s.append([0.45, h, 0.45]), k.append(colour)
+        if side and rng.random() < 0.4:                   # bands between floors
+            for level in np.arange(roof - 6, max(roof - h, -90), -rng.uniform(18, 40)):
+                c.append([x + side * w / 2, level, z]), s.append([0.5, 0.4, d]), k.append(colour * 0.8)
+        if top and rng.random() < 0.5:                    # aircraft warning light
+            c.append([x, roof + 9, z]), s.append([0.9, 0.9, 0.9]), k.append(np.array([3, .15, .1]))
+    return boxes(c, s, k)
+
+
+def masts(seed):
+    """Rooftop clutter: a mast over every tower, some plant rooms and tanks."""
+    rng = np.random.default_rng(seed + 3)
+    c, s = [], []
+    for (x, y, z), (w, h, d), top, _ in towers(seed):
+        if top:
+            roof = y + h / 2
+            c.append([x, roof + 4.5, z]), s.append([0.4, 9, 0.4])
+            for _ in range(rng.integers(1, 4)):
+                size = rng.uniform([4, 2, 4], [w * 0.4, 6, d * 0.4])
+                c.append([x + rng.uniform(-.28, .28) * w, roof + size[1] / 2, z + rng.uniform(-.28, .28) * d])
+                s.append(size)
+    return boxes(c, s, np.full((len(c), 3), 0.12))
+
+
+def car_body():
+    """A flying car, nose towards +z, about 9 units long and 4 wide."""
+    # Outline of the hull from tail to nose, as (z, bottom, top, half width)
+    hull = np.array([(-4.5, -.1, .5, 1.3), (-4.2, -.5, .75, 1.75), (-1.5, -.7, .85, 2.0),
+                     (1.6, -.7, .75, 2.0), (3.6, -.5, .35, 1.7), (4.5, -.2, .05, 1.1)])
+    cabin = np.array([(-3.4, .6, .8, 1.2), (-1.8, .6, 1.65, 1.15), (.2, .6, 1.7, 1.1), (2.3, .5, .72, 1.2)])
+    pos, nor, col, idx, start = [], [], [], [], 0
+    for shape, colour in ((hull, [1, 1, 1]), (cabin, [.03, .04, .06])):
+        t = np.linspace(0, 2 * np.pi, 25)
+        rounded = [np.sign(f(t)) * np.abs(f(t)) ** 0.6 for f in (np.cos, np.sin)]
+        z, low, high, half = shape.T[:, :, None]
+        grid = np.stack([half * rounded[0], (low + high) / 2 + (high - low) / 2 * rounded[1],
+                         np.broadcast_to(z, (len(shape), 25))], -1)
+        du, dv = np.gradient(grid, axis=1), np.gradient(grid, axis=0)
+        du[:, [0, -1]] = grid[:, [1]] - grid[:, [-2]]     # close the loop smoothly
+        n = np.cross(du, dv)
+        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
+        pos.append(grid.reshape(-1, 3))
+        nor.append(n.reshape(-1, 3))
+        col.append(np.tile([*colour, 1.0], (grid[..., 0].size, 1)))
+        idx.append(grid_indices(len(shape), 25)[::-1] + start)
+        start += grid[..., 0].size
+    pos = np.vstack(pos)
+    return pos, np.vstack(nor), pos[:, :2], np.vstack(col), np.concatenate(idx)
+
+
+def car_lights():
+    c, s, k = [], [], []
+    for side in (-1, 1):
+        c.append([side * 1.05, -.02, 4.25]), s.append([.75, .16, .3]), k.append([3.2, 3.4, 4.0])
+        c.append([side * 1.0, .28, -4.42]), s.append([.9, .16, .25]), k.append([2.6, .04, .03])
+        c.append([side * 1.15, -.78, 0]), s.append([.22, .12, 5.5]), k.append([.15, 1.3, 2.0])
+    return boxes(c, s, k)
+
+
 class MeshFactory(QObject):
     """Makes meshes for QML, sharing one copy between identical requests."""
 
@@ -199,6 +323,16 @@ class MeshFactory(QObject):
     def arcadeBay(self, width, archRadius, height, depth):
         """A wall with an arched opening, springing from y = 0 at x = 0."""
         return self._get(arcade_bay, width, archRadius, height, depth)
+
+    @pyqtSlot(str, int, result=QQuick3DGeometry)
+    def city(self, part, seed):
+        """One layer of the city: "facades", "neon" or "masts"."""
+        return self._get({"facades": facades, "neon": neon_trim, "masts": masts}[part], seed)
+
+    @pyqtSlot(str, result=QQuick3DGeometry)
+    def car(self, part):
+        """A flying car's "body" or "lights"."""
+        return self._get({"body": car_body, "lights": car_lights}[part])
 
     @pyqtSlot(float, float, int, int, result=QQuick3DGeometry)
     def bookcase(self, width, height, shelves, seed):
