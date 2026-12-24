@@ -4,7 +4,7 @@ from panda3d.core import LVector3
 
 from direct.task import Task
 
-from math import pi, atan2
+from math import pi, atan2, exp
 
 
 import cv2
@@ -19,6 +19,16 @@ class Paralax(ShowBase):
     x = startX
     y = startY
     z = startZ
+
+    # Latest measured head position, which x, y, z ease towards
+    targetX = startX
+    targetY = startY
+    targetZ = startZ
+
+    # Smoothing time constants, in seconds: larger is steadier but laggier.
+    # Distance (y) is the noisiest measurement, so it gets more smoothing.
+    smoothXZ = 0.1
+    smoothY = 0.25
 
     # Trial and error found these to be acceptable scale factors
     scaleX = 1 / 20
@@ -94,12 +104,24 @@ class Paralax(ShowBase):
             centerZ = (face[5] + face[7]) / 2 * unitZ
             w = face[2] * unitX
 
-            self.x = self.startX - centerX * self.scaleX
-            self.z = self.startZ - centerZ * self.scaleZ
+            self.targetX = self.startX - centerX * self.scaleX
+            self.targetZ = self.startZ - centerZ * self.scaleZ
             # we use the width of the face to estimate distance.
-            self.y = self.startY + w * self.scaleY
+            self.targetY = self.startY + w * self.scaleY
 
-            print("%.1f, %.1f, %.1f" % (self.x, self.y, self.z))
+            print("%.1f, %.1f, %.1f" % (self.targetX, self.targetY, self.targetZ))
+
+    def smooth(self):
+
+        # Exponential smoothing, scaled by frame time so that it behaves the
+        # same at any frame rate.
+        dt = self.clock.getDt()
+        blendXZ = 1 - exp(-dt / self.smoothXZ)
+        blendY = 1 - exp(-dt / self.smoothY)
+
+        self.x += (self.targetX - self.x) * blendXZ
+        self.y += (self.targetY - self.y) * blendY
+        self.z += (self.targetZ - self.z) * blendXZ
 
     def display(self, task):
 
@@ -110,6 +132,7 @@ class Paralax(ShowBase):
         degs += 100
         self.camera.setHpr(degs, 0, 0)
         self.findFace()
+        self.smooth()
 
         return Task.cont
 
